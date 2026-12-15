@@ -26,11 +26,43 @@ jobs:
 
       - name: Locate Project & Build Release APK
         run: |
-          if [ -f "flutter_android_app/pubspec.yaml" ]; then
-            cd flutter_android_app
+          PUBSPEC_PATH=$(find . -maxdepth 5 -name "pubspec.yaml" | head -n 1)
+          if [ -z "$PUBSPEC_PATH" ]; then
+            echo "ERROR: File pubspec.yaml tidak ditemukan di repository!"
+            ls -la
+            exit 1
           fi
+          PROJ_DIR=$(dirname "$PUBSPEC_PATH")
+          echo "Proyek Flutter ditemukan di: $PROJ_DIR"
+          cd "$PROJ_DIR"
+
           flutter create --platforms=android --org com.medicare.app --project-name medicare_app .
-          python3 android_overrides/patch_android_project.py
+
+          if [ -f "android_overrides/patch_android_project.py" ]; then
+            python3 android_overrides/patch_android_project.py
+          else
+            python3 - << 'EOF'
+          import os, re
+          for path, is_kts in [("android/app/build.gradle.kts", True), ("android/app/build.gradle", False)]:
+              if os.path.exists(path):
+                  txt = open(path, encoding="utf-8").read()
+                  if is_kts:
+                      if "isCoreLibraryDesugaringEnabled" not in txt:
+                          txt = txt.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true")
+                      txt = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", txt)
+                      if "desugar_jdk_libs" not in txt:
+                          txt += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+                  else:
+                      if "coreLibraryDesugaringEnabled" not in txt:
+                          txt = txt.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true")
+                      txt = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 21", txt)
+                      if "desugar_jdk_libs" not in txt:
+                          txt += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'\n}\n"
+                  open(path, "w", encoding="utf-8").write(txt)
+                  print("Patched:", path)
+          EOF
+          fi
+
           flutter pub get
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/MEDICARE-v2.0-Android.apk"
